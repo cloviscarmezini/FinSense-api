@@ -10,6 +10,7 @@ import (
 	"finsense-api/internal/services"
 
 	"github.com/go-chi/chi/v5"
+	chimiddleware "github.com/go-chi/chi/v5/middleware"
 )
 
 type RouterDependencies struct {
@@ -27,6 +28,8 @@ func SetupRouter(deps *RouterDependencies) http.Handler {
 	r.Use(middleware.Recover)
 	r.Use(middleware.Logger)
 	r.Use(middleware.CORS())
+	r.Use(chimiddleware.Compress(5))
+	r.Use(middleware.GzipDecompressRequest)
 
 	// Handlers
 	healthHandler := handlers.NewHealthHandler(deps.DB)
@@ -40,6 +43,7 @@ func SetupRouter(deps *RouterDependencies) http.Handler {
 	// Root & Health
 	r.Get("/", healthHandler.Health)
 	r.Get("/health", healthHandler.Health)
+	r.Get("/api/v1/health", healthHandler.Health)
 
 	// Swagger & OpenAPI
 	if deps.Config.SwaggerEnabled {
@@ -51,6 +55,9 @@ func SetupRouter(deps *RouterDependencies) http.Handler {
 
 	// API v1 Subrouter
 	r.Route("/api/v1", func(v1 chi.Router) {
+		// Lightweight wake-up & health check
+		v1.Get("/health", healthHandler.Health)
+
 		// Public Auth
 		v1.Post("/auth/register", authHandler.Register)
 		v1.Post("/auth/login", authHandler.Login)

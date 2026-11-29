@@ -36,13 +36,19 @@ func main() {
 	authService := services.NewAuthService(db, cfg)
 	syncService := services.NewSyncService(db)
 
-	// Garantir existência do bucket S3 em background
+	// Garantir existência do bucket S3 em background com retry para cold start
 	go func() {
-		time.Sleep(3 * time.Second)
-		if err := storageService.EnsureBucket(context.Background()); err != nil {
-			log.Printf("[STORAGE NOTE] Verificação de bucket inicial: %v", err)
-		} else {
-			log.Printf("[STORAGE] Bucket '%s' verificado e pronto para uploads.", cfg.S3Bucket)
+		backoffs := []time.Duration{2 * time.Second, 4 * time.Second, 6 * time.Second}
+		for attempt := 0; attempt < len(backoffs); attempt++ {
+			time.Sleep(backoffs[attempt])
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			err := storageService.EnsureBucket(ctx)
+			cancel()
+			if err == nil {
+				log.Printf("[STORAGE] Bucket '%s' verificado e pronto para uploads.", cfg.S3Bucket)
+				return
+			}
+			log.Printf("[STORAGE NOTE] Tentativa %d de verificação de bucket: %v", attempt+1, err)
 		}
 	}()
 
@@ -58,8 +64,8 @@ func main() {
 	server := &http.Server{
 		Addr:         "0.0.0.0:" + cfg.Port,
 		Handler:      router,
-		ReadTimeout:  30 * time.Second,
-		WriteTimeout: 60 * time.Second,
+		ReadTimeout:  60 * time.Second,
+		WriteTimeout: 120 * time.Second,
 		IdleTimeout:  120 * time.Second,
 	}
 

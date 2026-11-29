@@ -27,15 +27,30 @@ func Connect(cfg *config.Config) (*DB, error) {
 	poolConfig.MaxConns = int32(cfg.DBMaxOpenConns)
 	poolConfig.MinConns = int32(cfg.DBMaxIdleConns)
 	poolConfig.MaxConnLifetime = cfg.DBConnMaxLifetime
+	poolConfig.MaxConnIdleTime = 5 * time.Minute
+	poolConfig.HealthCheckPeriod = 30 * time.Second
+	poolConfig.ConnConfig.ConnectTimeout = 10 * time.Second
 
 	pool, err := pgxpool.NewWithConfig(ctx, poolConfig)
 	if err != nil {
 		return nil, fmt.Errorf("unable to create connection pool: %w", err)
 	}
 
-	// Verify connection
-	if err := pool.Ping(ctx); err != nil {
-		log.Printf("[DB WARNING] Failed to ping database on startup: %v. Database might still be initializing.", err)
+	// Verify connection with short retry for serverless Postgres cold starts
+	var pingErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		pingCtx, pingCancel := context.WithTimeout(context.Background(), 8*time.Second)
+		pingErr = pool.Ping(pingCtx)
+		pingCancel()
+		if pingErr == nil {
+			break
+		}
+		if attempt < 2 {
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+		}
+	}
+	if pingErr != nil {
+		log.Printf("[DB WARNING] Failed to ping database on startup: %v. Database might still be initializing.", pingErr)
 	} else {
 		log.Println("[DB] Successfully connected to PostgreSQL.")
 		if cfg.RunMigrationsOnStartup {

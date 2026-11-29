@@ -121,10 +121,23 @@ func (s *StorageService) VerifyObjectExists(ctx context.Context, storageKey stri
 		return false, 0, fmt.Errorf("storage client is not initialized")
 	}
 
-	info, err := s.client.StatObject(ctx, s.cfg.S3Bucket, storageKey, minio.StatObjectOptions{})
-	if err != nil {
-		return false, 0, err
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return false, 0, ctx.Err()
+			case <-time.After(time.Duration(attempt*400) * time.Millisecond):
+			}
+		}
+		callCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		info, err := s.client.StatObject(callCtx, s.cfg.S3Bucket, storageKey, minio.StatObjectOptions{})
+		cancel()
+		if err == nil {
+			return true, info.Size, nil
+		}
+		lastErr = err
 	}
 
-	return true, info.Size, nil
+	return false, 0, lastErr
 }
