@@ -345,49 +345,7 @@ CREATE TABLE IF NOT EXISTS category_quota_rules (
     deleted_at TIMESTAMPTZ
 );
 
--- 11. Modelos de IA e Tarefas de Download no Backend (Escopo Global / Gestão Admin)
-CREATE TABLE IF NOT EXISTS ai_models (
-    id VARCHAR(150) PRIMARY KEY,
-    display_name VARCHAR(150) NOT NULL,
-    repo_id VARCHAR(150) NOT NULL,
-    file_name VARCHAR(255) NOT NULL,
-    local_path VARCHAR(500) NOT NULL,
-    size_bytes BIGINT NOT NULL,
-    quantization VARCHAR(50) NOT NULL DEFAULT 'Q4_K_M',
-    is_global_active BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-
-CREATE TABLE IF NOT EXISTS ai_download_tasks (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    user_id UUID REFERENCES users(id) ON DELETE SET NULL,
-    repo_id VARCHAR(150) NOT NULL,
-    file_name VARCHAR(255) NOT NULL,
-    status VARCHAR(30) NOT NULL CHECK (status IN ('PENDING', 'DOWNLOADING', 'VERIFYING', 'READY', 'FAILED', 'CANCELED')),
-    progress_percentage NUMERIC(5, 2) NOT NULL DEFAULT 0.00,
-    downloaded_bytes BIGINT NOT NULL DEFAULT 0,
-    total_bytes BIGINT NOT NULL DEFAULT 0,
-    speed_bytes_sec BIGINT NOT NULL DEFAULT 0,
-    error_message TEXT,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS idx_ai_download_status ON ai_download_tasks(status);
-
-CREATE TABLE IF NOT EXISTS chat_messages (
-    id UUID PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
-    content TEXT NOT NULL,
-    timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    model_used VARCHAR(100),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    deleted_at TIMESTAMPTZ
-);
-
--- 12. Rastreamento e Registro de Sessões Ativas por Dispositivo (Multi-Dispositivos)
+-- 11. Rastreamento e Registro de Sessões Ativas por Dispositivo (Multi-Dispositivos)
 CREATE TABLE IF NOT EXISTS user_device_sessions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,

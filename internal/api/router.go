@@ -18,7 +18,6 @@ type RouterDependencies struct {
 	StorageService *services.StorageService
 	AuthService    *services.AuthService
 	SyncService    *services.SyncService
-	AIService      *services.AIService
 }
 
 func SetupRouter(deps *RouterDependencies) http.Handler {
@@ -35,7 +34,6 @@ func SetupRouter(deps *RouterDependencies) http.Handler {
 	syncHandler := handlers.NewSyncHandler(deps.SyncService)
 	assetsHandler := handlers.NewAssetsHandler(deps.DB, deps.StorageService)
 	backupHandler := handlers.NewBackupHandler(deps.DB)
-	aiHandler := handlers.NewAIHandler(deps.AIService)
 	txHandler := handlers.NewTransactionHandler(deps.SyncService)
 	swaggerHandler := handlers.NewSwaggerHandler("docs/openapi.json", "docs/swagger.html")
 
@@ -89,12 +87,6 @@ func SetupRouter(deps *RouterDependencies) http.Handler {
 			// Backup
 			protected.Get("/backup/export-full", backupHandler.ExportFull)
 			protected.Post("/backup/import-selective", backupHandler.ImportSelective)
-
-			// Artificial Intelligence (AI Engine para Apps Móveis / Usuário Final)
-			// O modelo utilizado é definido globalmente no microserviço administrativo (finsense-ai-manager)
-			protected.Post("/ai/chat/completions", aiHandler.ChatCompletions)
-			protected.Post("/ai/analyze-finances", aiHandler.AnalyzeFinances)
-			protected.Post("/ai/parse-statement", aiHandler.ParseStatement)
 		})
 	})
 

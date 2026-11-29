@@ -2221,7 +2221,6 @@ func (s *SyncService) ResetUserData(ctx context.Context, userID uuid.UUID, targe
 			"categories",
 			"bank_accounts",
 			"asset_files",
-			"chat_messages",
 		}
 	} else {
 		// Dependent children are ordered before parent foreign keys
@@ -2255,9 +2254,6 @@ func (s *SyncService) ResetUserData(ctx context.Context, userID uuid.UUID, targe
 		}
 		if targetSet["accounts"] || targetSet["bank_accounts"] {
 			tablesToDelete = append(tablesToDelete, "bank_accounts")
-		}
-		if targetSet["aimodelsandchat"] || targetSet["chat"] || targetSet["chat_messages"] {
-			tablesToDelete = append(tablesToDelete, "chat_messages")
 		}
 		if targetSet["sinkingfunds"] || targetSet["sinking_funds"] {
 			tablesToDelete = append(tablesToDelete, "sinking_funds")

@@ -23,10 +23,6 @@ go.work
 .env
 !.env.example
 
-# Models directory (GGUF model files)
-models/*
-!models/.gitkeep
-
 # Docker volumes and data
 pgdata/
 miniodata/

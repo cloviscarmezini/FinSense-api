@@ -35,7 +35,6 @@ func main() {
 	storageService := services.NewStorageService(cfg)
 	authService := services.NewAuthService(db, cfg)
 	syncService := services.NewSyncService(db)
-	aiService := services.NewAIService(db, cfg)
 
 	// Garantir existência do bucket S3 em background
 	go func() {
@@ -54,7 +53,6 @@ func main() {
 		StorageService: storageService,
 		AuthService:    authService,
 		SyncService:    syncService,
-		AIService:      aiService,
 	})
 
 	server := &http.Server{

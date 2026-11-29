@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "FinSense Core & AI Backend API",
+    "title": "FinSense Core Backend & Sync API",
     "version": "2.1.0",
-    "description": "API RESTful de sincronização bidirecional offline-first e orquestração de IA para o ecossistema FinSense."
+    "description": "API RESTful de autenticação, backup e sincronização bidirecional offline-first para os clientes desktop e mobile do ecossistema FinSense."
   },
   "servers": [
     {
@@ -165,117 +165,6 @@
           "download_url": { "type": "string" },
           "expires_in_seconds": { "type": "integer" }
         }
-      },
-      "AIModelsResponse": {
-        "type": "object",
-        "properties": {
-          "selected_model_id": { "type": "string", "nullable": true },
-          "installed_models": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string" },
-                "display_name": { "type": "string" },
-                "repo_id": { "type": "string" },
-                "file_name": { "type": "string" },
-                "size_bytes": { "type": "integer" },
-                "quantization": { "type": "string" },
-                "is_active": { "type": "boolean" },
-                "downloaded_at": { "type": "string", "format": "date-time" }
-              }
-            }
-          },
-          "suggested_models": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "id": { "type": "string" },
-                "name": { "type": "string" },
-                "description": { "type": "string" },
-                "size_estimate": { "type": "string" },
-                "is_downloaded": { "type": "boolean" }
-              }
-            }
-          }
-        }
-      },
-      "ModelDownloadRequest": {
-        "type": "object",
-        "properties": {
-          "repo_id": { "type": "string" },
-          "hugging_face_token": { "type": "string" },
-          "filename_filter": { "type": "string" }
-        },
-        "required": ["repo_id"]
-      },
-      "ModelDownloadResponse": {
-        "type": "object",
-        "properties": {
-          "task_id": { "type": "string", "format": "uuid" },
-          "status": { "type": "string" },
-          "message": { "type": "string" }
-        }
-      },
-      "ModelDownloadStatusResponse": {
-        "type": "object",
-        "properties": {
-          "task_id": { "type": "string", "format": "uuid" },
-          "repo_id": { "type": "string" },
-          "file_name": { "type": "string" },
-          "status": { "type": "string" },
-          "progress_percentage": { "type": "number" },
-          "downloaded_bytes": { "type": "integer" },
-          "total_bytes": { "type": "integer" },
-          "speed_bytes_sec": { "type": "integer" },
-          "error_message": { "type": "string", "nullable": true }
-        }
-      },
-      "SelectModelRequest": {
-        "type": "object",
-        "properties": {
-          "model_id": { "type": "string" }
-        },
-        "required": ["model_id"]
-      },
-      "ChatCompletionsRequest": {
-        "type": "object",
-        "properties": {
-          "messages": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "role": { "type": "string", "enum": ["system", "user", "assistant"] },
-                "content": { "type": "string" }
-              },
-              "required": ["role", "content"]
-            }
-          },
-          "temperature": { "type": "number" },
-          "max_tokens": { "type": "integer" },
-          "stream": { "type": "boolean" }
-        },
-        "required": ["messages"]
-      },
-      "AnalyzeFinancesRequest": {
-        "type": "object",
-        "properties": {
-          "target_month": { "type": "string", "example": "2026-11" },
-          "specific_debt_id": { "type": "string", "format": "uuid", "nullable": true },
-          "specific_contract_id": { "type": "string", "format": "uuid", "nullable": true }
-        },
-        "required": ["target_month"]
-      },
-      "ParseStatementRequest": {
-        "type": "object",
-        "properties": {
-          "raw_text": { "type": "string" },
-          "default_account_id": { "type": "string", "format": "uuid" },
-          "filter_mode": { "type": "string", "default": "hybrid" }
-        },
-        "required": ["raw_text"]
       }
     }
   },
@@ -288,8 +177,7 @@
     { "name": "Autenticação", "description": "Endpoints de login, registro e renovação de tokens" },
     { "name": "Sincronização", "description": "Core Two-Way Sync (Push-Pull Delta com LWW)" },
     { "name": "Assets", "description": "Upload e download de comprovantes via Presigned URLs" },
-    { "name": "Backup", "description": "Exportação consolidada comprimida (FCBK) e importação" },
-    { "name": "Inteligência Artificial", "description": "Gerenciamento de modelos GGUF, download do Hugging Face e inferência" }
+    { "name": "Backup", "description": "Exportação consolidada comprimida (FCBK) e importação" }
   ],
   "paths": {
     "/auth/register": {
@@ -552,63 +440,6 @@
         "responses": {
           "200": {
             "description": "Resultado da importação granular"
-          }
-        }
-      }
-    },
-    "/ai/chat/completions": {
-      "post": {
-        "tags": ["Inteligência Artificial"],
-        "summary": "Chat financeiro inteligente (com contexto isolado do usuário logado e modelo global ativo)",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/ChatCompletionsRequest" }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Resposta do modelo de IA"
-          }
-        }
-      }
-    },
-    "/ai/analyze-finances": {
-      "post": {
-        "tags": ["Inteligência Artificial"],
-        "summary": "Diagnóstico estruturado de fluxo de caixa, dívidas e contratos",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/AnalyzeFinancesRequest" }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Diagnóstico financeiro e plano de ação gerados"
-          }
-        }
-      }
-    },
-    "/ai/parse-statement": {
-      "post": {
-        "tags": ["Inteligência Artificial"],
-        "summary": "Extração estruturada de transações a partir de texto bruto de extrato bancário",
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": { "$ref": "#/components/schemas/ParseStatementRequest" }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Lista de transações estruturadas"
           }
         }
       }

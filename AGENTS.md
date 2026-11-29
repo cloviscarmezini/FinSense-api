@@ -29,9 +29,11 @@ FinSense-api (Go Backend)
 ├── cmd/
 │   ├── server/main.go               # Ponto de entrada da API REST e Sync Engine
 │   └── ai-manager/main.go           # Microserviço de gestão e download de modelos LLM
+│   └── api/main.go                  # Ponto de entrada da API REST e Sync Engine
 ├── internal/
 │   ├── api/
 │   │   ├── handlers/                # Controllers HTTP (auth, sync, backup, assets, ai, health)
+│   │   ├── handlers/                # Controllers HTTP (auth, sync, backup, assets, transactions, health)
 │   │   ├── middleware/              # JWT Auth, CORS, Logger, Panic Recovery
 │   │   └── router.go                # Mapeamento central de rotas e grupos de endpoints
 │   ├── config/                      # Configurações de ambiente (.env, portas, segredos)
