@@ -22,9 +22,19 @@ type StorageService struct {
 
 func NewStorageService(cfg *config.Config) *StorageService {
 	// Parse endpoint to separate host from scheme
-	cleanEndpoint := cfg.S3Endpoint
+	cleanEndpoint := strings.TrimSpace(cfg.S3Endpoint)
 	cleanEndpoint = strings.TrimPrefix(cleanEndpoint, "http://")
 	cleanEndpoint = strings.TrimPrefix(cleanEndpoint, "https://")
+	cleanEndpoint = strings.TrimSuffix(cleanEndpoint, "/")
+
+	if cleanEndpoint == "" || cfg.S3AccessKey == "" || cfg.S3SecretKey == "" || cfg.S3Bucket == "" {
+		log.Println("[STORAGE WARNING] S3 storage endpoint, bucket, or credentials are empty; object storage disabled.")
+		return &StorageService{
+			client:    nil,
+			cfg:       cfg,
+			publicURL: cfg.S3PublicURL,
+		}
+	}
 
 	client, err := minio.New(cleanEndpoint, &minio.Options{
 		Creds:  credentials.NewStaticV4(cfg.S3AccessKey, cfg.S3SecretKey, ""),
@@ -32,7 +42,7 @@ func NewStorageService(cfg *config.Config) *StorageService {
 		Region: cfg.S3Region,
 	})
 	if err != nil {
-		log.Printf("[STORAGE WARNING] Failed to initialize MinIO client: %v", err)
+		log.Printf("[STORAGE WARNING] Failed to initialize S3 client: %v", err)
 	}
 
 	return &StorageService{

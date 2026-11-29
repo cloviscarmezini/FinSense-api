@@ -27,9 +27,23 @@ type Config struct {
 }
 
 func Load() *Config {
+	env := getEnv("ENVIRONMENT", "local")
+	isProd := env == "production"
+
+	defaultS3Endpoint := "http://localhost:9000"
+	defaultS3PublicURL := "http://localhost:9000"
+	defaultS3Bucket := "finsense-assets"
+	defaultS3Creds := "minioadmin"
+	if isProd {
+		defaultS3Endpoint = ""
+		defaultS3PublicURL = ""
+		defaultS3Bucket = ""
+		defaultS3Creds = ""
+	}
+
 	return &Config{
 		Port:                       getEnv("PORT", "8080"),
-		Environment:                getEnv("ENVIRONMENT", "local"),
+		Environment:                env,
 		SwaggerEnabled:             getEnvAsBool("SWAGGER_ENABLED", true),
 		DatabaseURL:                getEnv("DATABASE_URL", "postgres://finsense:finsense_secret@localhost:5432/finsense_db?sslmode=disable"),
 		DBMaxOpenConns:             getEnvAsInt("DB_MAX_OPEN_CONNS", 25),
@@ -38,11 +52,11 @@ func Load() *Config {
 		JWTSecret:                  getEnv("JWT_SECRET", "finsense_super_secret_jwt_key_local_development_2026_xyz"),
 		JWTAccessExpirationMinutes: getEnvAsInt("JWT_ACCESS_EXPIRATION_MINUTES", 15),
 		JWTRefreshExpirationDays:   getEnvAsInt("JWT_REFRESH_EXPIRATION_DAYS", 30),
-		S3Endpoint:                 getEnv("S3_ENDPOINT", "http://localhost:9000"),
-		S3PublicURL:                getEnv("S3_PUBLIC_URL", "http://localhost:9000"),
-		S3Bucket:                   getEnv("S3_BUCKET", "finsense-assets"),
-		S3AccessKey:                getEnv("S3_ACCESS_KEY", "minioadmin"),
-		S3SecretKey:                getEnv("S3_SECRET_KEY", "minioadmin"),
+		S3Endpoint:                 getEnv("S3_ENDPOINT", defaultS3Endpoint),
+		S3PublicURL:                getEnv("S3_PUBLIC_URL", defaultS3PublicURL),
+		S3Bucket:                   getEnv("S3_BUCKET", defaultS3Bucket),
+		S3AccessKey:                getEnv("S3_ACCESS_KEY", defaultS3Creds),
+		S3SecretKey:                getEnv("S3_SECRET_KEY", defaultS3Creds),
 		S3Region:                   getEnv("S3_REGION", "us-east-1"),
 		S3UseSSL:                   getEnvAsBool("S3_USE_SSL", false),
 	}

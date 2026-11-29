@@ -1,2 +1,16 @@
-models/
 .git/
+.gitignore
+.github/
+.env
+.env.*
+*.md
+docker-compose*.yml
+scripts/
+pgdata/
+miniodata/
+bin/
+dist/
+*.test
+*.out
+.DS_Store
+Thumbs.db
