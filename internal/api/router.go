@@ -29,7 +29,7 @@ func SetupRouter(deps *RouterDependencies) http.Handler {
 	r.Use(middleware.Logger)
 	r.Use(middleware.CORS())
 	r.Use(chimiddleware.Compress(5))
-	r.Use(middleware.GzipDecompressRequest)
+	r.Use(middleware.GzipRequestDecompress)
 
 	// Handlers
 	healthHandler := handlers.NewHealthHandler(deps.DB)
