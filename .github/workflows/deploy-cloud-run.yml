@@ -51,7 +51,7 @@ jobs:
           docker push "${IMAGE_BASE}:latest"
 
       - name: Deploy to Cloud Run
-        uses: google-github-actions/deploy-cloud-run@v2
+        uses: google-github-actions/deploy-cloudrun@v2
         with:
           service: ${{ env.SERVICE_NAME }}
           region: ${{ env.GCP_REGION }}
@@ -74,3 +74,4 @@ jobs:
             S3_SECRET_KEY=${{ secrets.S3_SECRET_KEY }}
             S3_REGION=us-central1
             S3_USE_SSL=true
+            
