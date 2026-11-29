@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"regexp"
 	"sort"
 	"strings"
@@ -144,6 +145,7 @@ func sortMutationsByDependency(muts []models.Mutation) {
 
 // PushPull handles processing client mutations and returning server deltas
 func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models.PushPullRequest) (*models.PushPullResponse, error) {
+	startedAt := time.Now()
 	tx, err := s.db.Pool.Begin(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to begin transaction: %w", err)
@@ -158,12 +160,49 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 	// Sort mutations to enforce dependency order (e.g. Accounts and Categories before Transactions)
 	sortMutationsByDependency(req.Mutations)
 
+	// Batch idempotency check in 1 roundtrip instead of N
+	existingMutIDs := make(map[uuid.UUID]bool, len(req.Mutations))
+	if len(req.Mutations) > 0 {
+		allMutIDs := make([]uuid.UUID, 0, len(req.Mutations))
+		for _, m := range req.Mutations {
+			allMutIDs = append(allMutIDs, m.MutationID)
+		}
+		idRows, err := tx.Query(ctx, "SELECT mutation_id FROM sync_changelog WHERE mutation_id = ANY($1)", allMutIDs)
+		if err != nil {
+			return nil, fmt.Errorf("failed to check mutation idempotency: %w", err)
+		}
+		for idRows.Next() {
+			var mid uuid.UUID
+			if scanErr := idRows.Scan(&mid); scanErr != nil {
+				idRows.Close()
+				return nil, fmt.Errorf("failed to scan mutation idempotency: %w", scanErr)
+			}
+			existingMutIDs[mid] = true
+		}
+		if err := idRows.Err(); err != nil {
+			idRows.Close()
+			return nil, fmt.Errorf("failed to iterate mutation idempotency: %w", err)
+		}
+		idRows.Close()
+	}
+
+	type changelogEntry struct {
+		entityName string
+		entityID   uuid.UUID
+		op         string
+		mutationID uuid.UUID
+	}
+
 	appliedIDs := make([]uuid.UUID, 0, len(req.Mutations))
 	ackIDs := make([]uuid.UUID, 0, len(req.Mutations))
 	rejectedMutations := make([]models.RejectedMutation, 0)
 	skippedMutations := make([]models.Mutation, 0)
+	changelogEntries := make([]changelogEntry, 0, len(req.Mutations))
+	seenInBatch := make(map[uuid.UUID]bool, len(req.Mutations))
+	idempotentHits := 0
+	savepointActive := false
 
-	for _, m := range req.Mutations {
+	for idx, m := range req.Mutations {
 		// Normalization of fields
 		if m.Data == nil && m.Payload != nil {
 			m.Data = m.Payload
@@ -179,24 +218,21 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 			m.Operation = models.OpInsert
 		}
 
-		// Check idempotency
-		var exists bool
-		err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM sync_changelog WHERE mutation_id = $1)", m.MutationID).Scan(&exists)
-		if err != nil {
-			return nil, fmt.Errorf("failed to check mutation idempotency: %w", err)
-		}
-
-		if exists {
+		// Check idempotency (already in DB or already processed in this batch)
+		if existingMutIDs[m.MutationID] || seenInBatch[m.MutationID] {
 			ackIDs = append(ackIDs, m.MutationID)
 			appliedIDs = append(appliedIDs, m.MutationID)
+			idempotentHits++
 			continue
 		}
+		seenInBatch[m.MutationID] = true
 
 		// Savepoint per mutation to isolate individual failures
 		_, err = tx.Exec(ctx, "SAVEPOINT mut_sp")
 		if err != nil {
 			return nil, fmt.Errorf("failed to create savepoint: %w", err)
 		}
+		savepointActive = true
 
 		// Apply mutation based on entity type and operation with Last-Write-Wins (LWW)
 		applied, err := s.applyMutation(ctx, tx, userID, m)
@@ -206,32 +242,58 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 				MutationID: m.MutationID,
 				Reason:     err.Error(),
 			})
+			if len(rejectedMutations) <= 5 {
+				log.Printf("[SYNC REJECTED] user=%s client=%s mutation_id=%s entity=%s op=%s reason=%v", userID, req.ClientID, m.MutationID, m.EntityName, opStr, err)
+			}
 			continue
 		}
 
 		if applied {
-			// Record in changelog with valid constraint check (INSERT, UPDATE, DELETE)
-			_, err = tx.Exec(ctx, `
-				INSERT INTO sync_changelog (user_id, client_id, entity_name, entity_id, operation, mutation_id, created_at)
-				VALUES ($1, $2, $3, $4, $5, $6, $7)
-			`, userID, req.ClientID, m.EntityName, m.EntityID, opStr, m.MutationID, time.Now().UTC())
-			if err != nil {
-				_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT mut_sp")
-				rejectedMutations = append(rejectedMutations, models.RejectedMutation{
-					MutationID: m.MutationID,
-					Reason:     err.Error(),
-				})
-				continue
-			}
+			changelogEntries = append(changelogEntries, changelogEntry{
+				entityName: m.EntityName,
+				entityID:   m.EntityID,
+				op:         opStr,
+				mutationID: m.MutationID,
+			})
 		} else {
 			// Mutation was superseded by a newer operation (LWW conflict resolution).
 			// We track it to immediately return the winning current state to the client.
 			skippedMutations = append(skippedMutations, m)
 		}
 
-		_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT mut_sp")
+		// Release savepoint periodically to avoid per-mutation roundtrips
+		if (idx+1)%25 == 0 {
+			_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT mut_sp")
+			savepointActive = false
+		}
 		appliedIDs = append(appliedIDs, m.MutationID)
 		ackIDs = append(ackIDs, m.MutationID)
+	}
+
+	if savepointActive {
+		_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT mut_sp")
+	}
+
+	// Batch insert all changelog entries in a single network roundtrip
+	if len(changelogEntries) > 0 {
+		now := time.Now().UTC()
+		batch := &pgx.Batch{}
+		for _, entry := range changelogEntries {
+			batch.Queue(`
+				INSERT INTO sync_changelog (user_id, client_id, entity_name, entity_id, operation, mutation_id, created_at)
+				VALUES ($1, $2, $3, $4, $5, $6, $7)
+			`, userID, req.ClientID, entry.entityName, entry.entityID, entry.op, entry.mutationID, now)
+		}
+		br := tx.SendBatch(ctx, batch)
+		for range changelogEntries {
+			if _, execErr := br.Exec(); execErr != nil {
+				_ = br.Close()
+				return nil, fmt.Errorf("failed to insert sync_changelog batch: %w", execErr)
+			}
+		}
+		if closeErr := br.Close(); closeErr != nil {
+			return nil, fmt.Errorf("failed to close sync_changelog batch: %w", closeErr)
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
@@ -288,6 +350,11 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 	}
 
 	go s.touchDeviceSession(context.Background(), userID, req.ClientID)
+
+	log.Printf(
+		"[SYNC PUSH-PULL] user=%s client=%s since_rev=%d received=%d applied=%d idempotent=%d lww_skipped=%d rejected=%d server_changes=%d latest_rev=%d duration=%s",
+		userID, req.ClientID, sinceRev, len(req.Mutations), len(changelogEntries), idempotentHits, len(skippedMutations), len(rejectedMutations), len(serverChanges), latestRev, time.Since(startedAt).Round(time.Millisecond),
+	)
 
 	return &models.PushPullResponse{
 		LatestRevision:          latestRev,

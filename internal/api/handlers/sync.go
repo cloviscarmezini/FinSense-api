@@ -3,6 +3,7 @@ package handlers
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 
@@ -29,17 +30,20 @@ func (h *SyncHandler) PushPull(w http.ResponseWriter, r *http.Request) {
 
 	var req models.PushPullRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		log.Printf("[SYNC ERROR] PushPull invalid payload user=%s err=%v", userID, err)
 		utils.RespondWithError(w, http.StatusBadRequest, utils.ErrSyncInvalidPayload, "Payload de sincronização inválido.", map[string]any{"raw_error": err.Error()})
 		return
 	}
 
 	if req.ClientID == "" {
+		log.Printf("[SYNC ERROR] PushPull missing client_id user=%s", userID)
 		utils.RespondWithError(w, http.StatusBadRequest, utils.ErrSyncInvalidPayload, "client_id é obrigatório para sincronização.", nil)
 		return
 	}
 
 	res, err := h.syncService.PushPull(r.Context(), userID, req)
 	if err != nil {
+		log.Printf("[SYNC ERROR] PushPull failed user=%s client=%s err=%v", userID, req.ClientID, err)
 		utils.RespondWithError(w, http.StatusInternalServerError, utils.ErrInternalServer, "Falha ao processar sincronização: "+err.Error(), nil)
 		return
 	}
