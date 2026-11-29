@@ -27,17 +27,15 @@
 ```
 FinSense-api (Go Backend)
 ├── cmd/
-│   ├── server/main.go               # Ponto de entrada da API REST e Sync Engine
-│   └── ai-manager/main.go           # Microserviço de gestão e download de modelos LLM
-│   └── api/main.go                  # Ponto de entrada da API REST e Sync Engine
+│   ├── api/main.go                  # Ponto de entrada da API REST e Sync Engine
+│   └── migrate/main.go              # CLI dedicado para execução de migrations SQL versionadas
 ├── internal/
 │   ├── api/
-│   │   ├── handlers/                # Controllers HTTP (auth, sync, backup, assets, ai, health)
 │   │   ├── handlers/                # Controllers HTTP (auth, sync, backup, assets, transactions, health)
 │   │   ├── middleware/              # JWT Auth, CORS, Logger, Panic Recovery
 │   │   └── router.go                # Mapeamento central de rotas e grupos de endpoints
 │   ├── config/                      # Configurações de ambiente (.env, portas, segredos)
-│   ├── database/                    # Conexão PostgreSQL (GORM / pgx) e AutoMigrate
+│   ├── database/                    # Conexão PostgreSQL (pgxpool), migrator e migrations/*.up.sql
 │   ├── models/                      # Entidades GORM e DTOs de sincronização (domain.go, sync.go)
 │   ├── services/                    # Lógica de negócio (SyncService, AuthService, StorageService)
 │   └── utils/                       # Utilitários de JWT, erros padronizados e hashing bcrypt

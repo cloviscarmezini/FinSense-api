@@ -14,6 +14,7 @@ type Config struct {
 	DBMaxOpenConns             int
 	DBMaxIdleConns             int
 	DBConnMaxLifetime          time.Duration
+	RunMigrationsOnStartup     bool
 	JWTSecret                  string
 	JWTAccessExpirationMinutes int
 	JWTRefreshExpirationDays   int
@@ -49,6 +50,7 @@ func Load() *Config {
 		DBMaxOpenConns:             getEnvAsInt("DB_MAX_OPEN_CONNS", 25),
 		DBMaxIdleConns:             getEnvAsInt("DB_MAX_IDLE_CONNS", 10),
 		DBConnMaxLifetime:          getEnvAsDuration("DB_CONN_MAX_LIFETIME", 5*time.Minute),
+		RunMigrationsOnStartup:     getEnvAsBool("RUN_MIGRATIONS_ON_STARTUP", !isProd),
 		JWTSecret:                  getEnv("JWT_SECRET", "finsense_super_secret_jwt_key_local_development_2026_xyz"),
 		JWTAccessExpirationMinutes: getEnvAsInt("JWT_ACCESS_EXPIRATION_MINUTES", 15),
 		JWTRefreshExpirationDays:   getEnvAsInt("JWT_REFRESH_EXPIRATION_DAYS", 30),

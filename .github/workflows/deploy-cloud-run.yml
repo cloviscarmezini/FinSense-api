@@ -50,6 +50,15 @@ jobs:
           docker push "${IMAGE_BASE}:${{ github.sha }}"
           docker push "${IMAGE_BASE}:latest"
 
+      - name: Run database migrations
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          docker run --rm \
+            -e DATABASE_URL \
+            --entrypoint /app/finsense-migrate \
+            "${{ env.GCP_REGION }}-docker.pkg.dev/${{ secrets.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.SERVICE_NAME }}:${{ github.sha }}"
+
       - name: Deploy to Cloud Run
         uses: google-github-actions/deploy-cloudrun@v2
         with:
@@ -60,6 +69,7 @@ jobs:
           env_vars: |
             ENVIRONMENT=production
             SWAGGER_ENABLED=true
+            RUN_MIGRATIONS_ON_STARTUP=false
             DATABASE_URL=${{ secrets.DATABASE_URL }}
             DB_MAX_OPEN_CONNS=5
             DB_MAX_IDLE_CONNS=2
