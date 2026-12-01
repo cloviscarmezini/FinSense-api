@@ -114,23 +114,27 @@ func entityPriority(entityName string, op models.OperationType) int {
 			return 3
 		case "bank_accounts":
 			return 4
-		default:
-			return 5
-		}
-	} else {
-		switch entityName {
-		case "bank_accounts":
-			return 1
-		case "credit_cards", "categories":
-			return 2
-		case "credit_card_invoices", "credit_contracts", "investment_items", "debt_items":
-			return 3
-		case "category_provisions", "category_quota_rules", "amortization_plans", "sinking_funds", "what_if_scenarios", "financial_insights", "monthly_reviews", "ml_behavioral_profiles", "reconciliation_rules", "asset_items", "income_sources", "net_worth_snapshots", "fire_scenarios":
-			return 4
-		case "financial_transactions":
+		case "financial_profiles":
 			return 5
 		default:
 			return 6
+		}
+	} else {
+		switch entityName {
+		case "financial_profiles":
+			return 1
+		case "bank_accounts":
+			return 2
+		case "credit_cards", "categories":
+			return 3
+		case "credit_card_invoices", "credit_contracts", "investment_items", "debt_items":
+			return 4
+		case "category_provisions", "category_quota_rules", "amortization_plans", "sinking_funds", "what_if_scenarios", "financial_insights", "monthly_reviews", "ml_behavioral_profiles", "reconciliation_rules", "asset_items", "income_sources", "net_worth_snapshots", "fire_scenarios":
+			return 5
+		case "financial_transactions":
+			return 6
+		default:
+			return 7
 		}
 	}
 }
@@ -390,6 +394,8 @@ func (s *SyncService) touchDeviceSession(ctx context.Context, userID uuid.UUID, 
 
 func initEmptyDeltas() map[string]interface{} {
 	return map[string]interface{}{
+		"financial_profiles":     []interface{}{},
+		"financialProfiles":      []interface{}{},
 		"bank_accounts":          []interface{}{},
 		"bankAccounts":           []interface{}{},
 		"credit_cards":           []interface{}{},
@@ -436,6 +442,9 @@ func initEmptyDeltas() map[string]interface{} {
 
 func appendToDeltas(deltas map[string]interface{}, entityName string, data map[string]interface{}) {
 	switch entityName {
+	case "financial_profiles":
+		deltas["financial_profiles"] = append(deltas["financial_profiles"].([]interface{}), data)
+		deltas["financialProfiles"] = append(deltas["financialProfiles"].([]interface{}), data)
 	case "bank_accounts":
 		deltas["bank_accounts"] = append(deltas["bank_accounts"].([]interface{}), data)
 		deltas["bankAccounts"] = append(deltas["bankAccounts"].([]interface{}), data)
@@ -510,6 +519,7 @@ func (s *SyncService) GetAllActiveEntities(ctx context.Context, userID uuid.UUID
 	}
 
 	tables := []string{
+		"financial_profiles",
 		"bank_accounts",
 		"credit_cards",
 		"credit_card_invoices",
@@ -821,6 +831,7 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 	}
 
 	validTables := map[string]bool{
+		"financial_profiles":     true,
 		"bank_accounts":          true,
 		"credit_cards":           true,
 		"credit_card_invoices":   true,
@@ -862,6 +873,43 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 	jsonBytes, _ := json.Marshal(m.Data)
 
 	switch m.EntityName {
+	case "financial_profiles":
+		var item models.FinancialProfile
+		if err := json.Unmarshal(jsonBytes, &item); err != nil {
+			return false, err
+		}
+		item.ID = m.EntityID
+		item.UserID = userID
+		createdAt := effectiveTime
+		if !item.CreatedAt.IsZero() {
+			createdAt = item.CreatedAt.UTC()
+		}
+		if item.Icon == "" {
+			item.Icon = "person.fill"
+		}
+		if item.AccentColorHex == "" {
+			item.AccentColorHex = "#2DD4BF"
+		}
+		query := `
+			INSERT INTO financial_profiles (id, user_id, name, icon, accent_color_hex, is_main, internal_account_id, is_archived, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+			ON CONFLICT (id) DO UPDATE SET
+				name = EXCLUDED.name,
+				icon = EXCLUDED.icon,
+				accent_color_hex = EXCLUDED.accent_color_hex,
+				is_main = EXCLUDED.is_main,
+				internal_account_id = EXCLUDED.internal_account_id,
+				is_archived = EXCLUDED.is_archived,
+				updated_at = EXCLUDED.updated_at,
+				deleted_at = NULL
+			WHERE financial_profiles.updated_at <= EXCLUDED.updated_at;
+		`
+		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.Name, item.Icon, item.AccentColorHex, item.IsMain, item.InternalAccountID, item.IsArchived, createdAt, effectiveTime)
+		if err != nil {
+			return false, err
+		}
+		return tag.RowsAffected() > 0, nil
+
 	case "bank_accounts":
 		var item models.BankAccount
 		if err := json.Unmarshal(jsonBytes, &item); err != nil {
@@ -879,8 +927,8 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 		}
 
 		query := `
-			INSERT INTO bank_accounts (id, user_id, name, bank_preset_id, custom_image_path, icon_symbol, color_hex, initial_balance, agency, account_number, display_order, currency_code, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			INSERT INTO bank_accounts (id, user_id, name, bank_preset_id, custom_image_path, icon_symbol, color_hex, initial_balance, agency, account_number, display_order, currency_code, profile_id, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 			ON CONFLICT (id) DO UPDATE SET
 				name = EXCLUDED.name,
 				bank_preset_id = EXCLUDED.bank_preset_id,
@@ -892,11 +940,12 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				account_number = EXCLUDED.account_number,
 				display_order = EXCLUDED.display_order,
 				currency_code = EXCLUDED.currency_code,
+				profile_id = EXCLUDED.profile_id,
 				updated_at = EXCLUDED.updated_at,
 				deleted_at = NULL
 			WHERE bank_accounts.updated_at <= EXCLUDED.updated_at;
 		`
-		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.Name, item.BankPresetID, item.CustomImagePath, item.IconSymbol, item.ColorHex, item.InitialBalance, item.Agency, item.AccountNumber, item.DisplayOrder, item.CurrencyCode, createdAt, effectiveTime)
+		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.Name, item.BankPresetID, item.CustomImagePath, item.IconSymbol, item.ColorHex, item.InitialBalance, item.Agency, item.AccountNumber, item.DisplayOrder, item.CurrencyCode, item.ProfileID, createdAt, effectiveTime)
 		if err != nil {
 			return false, err
 		}
@@ -1152,9 +1201,10 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				needs_review, source_app, is_reimbursable, reimbursable_debtor, reimbursable_amount,
 				reimbursement_expected_date, reimbursement_received_amount, is_reimbursement_settled,
 				linked_reimbursement_transaction_id, currency_code, exchange_rate_to_brl,
+				profile_id, target_profile_id, linked_profile_transaction_id,
 				created_at, updated_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, $45, $46, $47, $48, $49, $50, $51)
 			ON CONFLICT (id) DO UPDATE SET
 				account_id = EXCLUDED.account_id,
 				category_id = EXCLUDED.category_id,
@@ -1200,6 +1250,9 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				linked_reimbursement_transaction_id = EXCLUDED.linked_reimbursement_transaction_id,
 				currency_code = EXCLUDED.currency_code,
 				exchange_rate_to_brl = EXCLUDED.exchange_rate_to_brl,
+				profile_id = EXCLUDED.profile_id,
+				target_profile_id = EXCLUDED.target_profile_id,
+				linked_profile_transaction_id = EXCLUDED.linked_profile_transaction_id,
 				updated_at = EXCLUDED.updated_at,
 				deleted_at = NULL
 			WHERE financial_transactions.updated_at <= EXCLUDED.updated_at;
@@ -1216,6 +1269,7 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 			item.NeedsReview, item.SourceApp, item.IsReimbursable, item.ReimbursableDebtor, item.ReimbursableAmount,
 			item.ReimbursementExpectedDate, item.ReimbursementReceivedAmount, item.IsReimbursementSettled,
 			item.LinkedReimbursementTransactionID, item.CurrencyCode, item.ExchangeRateToBRL,
+			item.ProfileID, item.TargetProfileID, item.LinkedProfileTransactionID,
 			createdAt, effectiveTime,
 		)
 		if err != nil {
@@ -1300,16 +1354,21 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 		if item.CurrencyCode == "" {
 			item.CurrencyCode = "BRL"
 		}
+		includeInCalc := item.ShowInConsolidated
+		if item.IncludeInCalculations != nil {
+			includeInCalc = item.ShowInConsolidated || *item.IncludeInCalculations
+		}
 
 		query := `
-			INSERT INTO investment_items (id, user_id, investment_account_id, name, group_name, balance, show_in_consolidated, icon_symbol, color_hex, notes, currency_code, movements, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+			INSERT INTO investment_items (id, user_id, investment_account_id, name, group_name, balance, show_in_consolidated, include_in_calculations, icon_symbol, color_hex, notes, currency_code, movements, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 			ON CONFLICT (id) DO UPDATE SET
 				investment_account_id = EXCLUDED.investment_account_id,
 				name = EXCLUDED.name,
 				group_name = EXCLUDED.group_name,
 				balance = EXCLUDED.balance,
 				show_in_consolidated = EXCLUDED.show_in_consolidated,
+				include_in_calculations = EXCLUDED.include_in_calculations,
 				icon_symbol = EXCLUDED.icon_symbol,
 				color_hex = EXCLUDED.color_hex,
 				notes = EXCLUDED.notes,
@@ -1319,7 +1378,7 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				deleted_at = NULL
 			WHERE investment_items.updated_at <= EXCLUDED.updated_at;
 		`
-		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.InvestmentAccountID, item.Name, item.GroupName, item.Balance, item.ShowInConsolidated, item.IconSymbol, item.ColorHex, item.Notes, item.CurrencyCode, movementsJSON, createdAt, effectiveTime)
+		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.InvestmentAccountID, item.Name, item.GroupName, item.Balance, item.ShowInConsolidated, includeInCalc, item.IconSymbol, item.ColorHex, item.Notes, item.CurrencyCode, movementsJSON, createdAt, effectiveTime)
 		if err != nil {
 			return false, err
 		}
@@ -1584,8 +1643,8 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 		item.CategoryID = catID
 
 		query := `
-			INSERT INTO category_provisions (id, user_id, category_id, year, month, estimated_amount, repeat_for_future_months, monthly_overrides, excluded_year_month_keys, created_at, updated_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+			INSERT INTO category_provisions (id, user_id, category_id, year, month, estimated_amount, repeat_for_future_months, monthly_overrides, excluded_year_month_keys, profile_id, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 			ON CONFLICT (id) DO UPDATE SET
 				category_id = EXCLUDED.category_id,
 				year = EXCLUDED.year,
@@ -1594,11 +1653,12 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				repeat_for_future_months = EXCLUDED.repeat_for_future_months,
 				monthly_overrides = EXCLUDED.monthly_overrides,
 				excluded_year_month_keys = EXCLUDED.excluded_year_month_keys,
+				profile_id = EXCLUDED.profile_id,
 				updated_at = EXCLUDED.updated_at,
 				deleted_at = NULL
 			WHERE category_provisions.updated_at <= EXCLUDED.updated_at;
 		`
-		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.CategoryID, item.Year, item.Month, item.EstimatedAmount, item.RepeatForFutureMonths, item.MonthlyOverrides, item.ExcludedYearMonthKeys, createdAt, effectiveTime)
+		tag, err := tx.Exec(ctx, query, item.ID, item.UserID, item.CategoryID, item.Year, item.Month, item.EstimatedAmount, item.RepeatForFutureMonths, item.MonthlyOverrides, item.ExcludedYearMonthKeys, item.ProfileID, createdAt, effectiveTime)
 		if err != nil {
 			return false, err
 		}
@@ -1651,10 +1711,10 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 			INSERT INTO category_quota_rules (
 				id, series_id, user_id, category_id, name, icon_symbol, year, month,
 				planned_quantity, estimated_unit_price, repeat_for_future_months,
-				monthly_overrides, excluded_year_month_keys, quota_type, linked_investment_id,
+				monthly_overrides, excluded_year_month_keys, quota_type, linked_investment_id, profile_id,
 				created_at, updated_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 			ON CONFLICT (id) DO UPDATE SET
 				series_id = EXCLUDED.series_id,
 				category_id = EXCLUDED.category_id,
@@ -1669,6 +1729,7 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				excluded_year_month_keys = EXCLUDED.excluded_year_month_keys,
 				quota_type = EXCLUDED.quota_type,
 				linked_investment_id = EXCLUDED.linked_investment_id,
+				profile_id = EXCLUDED.profile_id,
 				updated_at = EXCLUDED.updated_at,
 				deleted_at = NULL
 			WHERE category_quota_rules.updated_at <= EXCLUDED.updated_at;
@@ -1677,7 +1738,7 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 			item.ID, item.SeriesID, item.UserID, item.CategoryID, item.Name, item.IconSymbol,
 			item.Year, item.Month, item.PlannedQuantity, item.EstimatedUnitPrice,
 			item.RepeatForFutureMonths, item.MonthlyOverrides, item.ExcludedYearMonthKeys,
-			item.QuotaType, item.LinkedInvestmentID, createdAt, effectiveTime,
+			item.QuotaType, item.LinkedInvestmentID, item.ProfileID, createdAt, effectiveTime,
 		)
 		if err != nil {
 			return false, err
@@ -2287,6 +2348,7 @@ func (s *SyncService) ResetUserData(ctx context.Context, userID uuid.UUID, targe
 			"fire_scenarios",
 			"categories",
 			"bank_accounts",
+			"financial_profiles",
 			"asset_files",
 		}
 	} else {
@@ -2321,6 +2383,9 @@ func (s *SyncService) ResetUserData(ctx context.Context, userID uuid.UUID, targe
 		}
 		if targetSet["accounts"] || targetSet["bank_accounts"] {
 			tablesToDelete = append(tablesToDelete, "bank_accounts")
+		}
+		if targetSet["profiles"] || targetSet["financial_profiles"] {
+			tablesToDelete = append(tablesToDelete, "financial_profiles")
 		}
 		if targetSet["sinkingfunds"] || targetSet["sinking_funds"] {
 			tablesToDelete = append(tablesToDelete, "sinking_funds")

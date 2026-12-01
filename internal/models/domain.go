@@ -6,6 +6,21 @@ import (
 	"github.com/google/uuid"
 )
 
+// FinancialProfile represents an isolated workspace / sub-ledger
+type FinancialProfile struct {
+	ID                uuid.UUID  `json:"id"`
+	UserID            uuid.UUID  `json:"user_id"`
+	Name              string     `json:"name"`
+	Icon              string     `json:"icon"`
+	AccentColorHex    string     `json:"accent_color_hex"`
+	IsMain            bool       `json:"is_main"`
+	InternalAccountID *uuid.UUID `json:"internal_account_id,omitempty"`
+	IsArchived        bool       `json:"is_archived"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
+	DeletedAt         *time.Time `json:"deleted_at,omitempty"`
+}
+
 // BankAccount represents a user bank account or credit card entity
 type BankAccount struct {
 	ID              uuid.UUID  `json:"id"`
@@ -20,6 +35,7 @@ type BankAccount struct {
 	AccountNumber   string     `json:"account_number"`
 	DisplayOrder    int        `json:"display_order"`
 	CurrencyCode    string     `json:"currency_code"`
+	ProfileID       *uuid.UUID `json:"profile_id,omitempty"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	DeletedAt       *time.Time `json:"deleted_at,omitempty"`
@@ -89,6 +105,9 @@ type FinancialTransaction struct {
 	LinkedReimbursementTransactionID      *uuid.UUID `json:"linked_reimbursement_transaction_id,omitempty"`
 	CurrencyCode                          string     `json:"currency_code"`
 	ExchangeRateToBRL                     *float64   `json:"exchange_rate_to_brl,omitempty"`
+	ProfileID                             *uuid.UUID `json:"profile_id,omitempty"`
+	TargetProfileID                       *uuid.UUID `json:"target_profile_id,omitempty"`
+	LinkedProfileTransactionID            *uuid.UUID `json:"linked_profile_transaction_id,omitempty"`
 	CreatedAt                             time.Time  `json:"created_at"`
 	UpdatedAt                             time.Time  `json:"updated_at"`
 	DeletedAt                             *time.Time `json:"deleted_at,omitempty"`
@@ -142,9 +161,10 @@ type InvestmentItem struct {
 	InvestmentAccountID  uuid.UUID  `json:"investment_account_id"`
 	Name                 string     `json:"name"`
 	GroupName            string     `json:"group_name"`
-	Balance              float64    `json:"balance"`
-	ShowInConsolidated   bool       `json:"show_in_consolidated"`
-	IconSymbol           string     `json:"icon_symbol"`
+	Balance               float64     `json:"balance"`
+	ShowInConsolidated    bool        `json:"show_in_consolidated"`
+	IncludeInCalculations *bool       `json:"include_in_calculations,omitempty"`
+	IconSymbol            string      `json:"icon_symbol"`
 	ColorHex             string     `json:"color_hex"`
 	Notes                string      `json:"notes"`
 	CurrencyCode         string      `json:"currency_code"`
@@ -289,6 +309,7 @@ type CategoryProvision struct {
 	RepeatForFutureMonths bool                   `json:"repeat_for_future_months"`
 	MonthlyOverrides      map[string]interface{} `json:"monthly_overrides,omitempty"`
 	ExcludedYearMonthKeys []int                  `json:"excluded_year_month_keys,omitempty"`
+	ProfileID             *uuid.UUID             `json:"profile_id,omitempty"`
 	CreatedAt             time.Time              `json:"created_at"`
 	UpdatedAt             time.Time              `json:"updated_at"`
 	DeletedAt             *time.Time             `json:"deleted_at,omitempty"`
@@ -311,6 +332,7 @@ type CategoryQuotaRule struct {
 	ExcludedYearMonthKeys []int                  `json:"excluded_year_month_keys,omitempty"`
 	QuotaType             string                 `json:"quota_type"`
 	LinkedInvestmentID    *uuid.UUID             `json:"linked_investment_id,omitempty"`
+	ProfileID             *uuid.UUID             `json:"profile_id,omitempty"`
 	CreatedAt             time.Time              `json:"created_at"`
 	UpdatedAt             time.Time              `json:"updated_at"`
 	DeletedAt             *time.Time             `json:"deleted_at,omitempty"`
