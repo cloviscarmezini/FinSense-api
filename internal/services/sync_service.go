@@ -77,31 +77,6 @@ func isDateField(k string) bool {
 	return strings.HasSuffix(k, "_date") || k == "date" || strings.HasSuffix(k, "_at")
 }
 
-func normalizeMonthlyOverridesValue(v interface{}) interface{} {
-	arr, ok := v.([]interface{})
-	if !ok {
-		return v
-	}
-	converted := make(map[string]interface{}, len(arr)/2)
-	for i := 0; i+1 < len(arr); i += 2 {
-		var keyStr string
-		switch k := arr[i].(type) {
-		case float64:
-			keyStr = fmt.Sprintf("%.0f", k)
-		case int:
-			keyStr = fmt.Sprintf("%d", k)
-		case int64:
-			keyStr = fmt.Sprintf("%d", k)
-		default:
-			keyStr = fmt.Sprintf("%v", k)
-		}
-		if keyStr != "" {
-			converted[keyStr] = arr[i+1]
-		}
-	}
-	return converted
-}
-
 func normalizeEntityData(data map[string]interface{}) map[string]interface{} {
 	if data == nil {
 		return nil
@@ -122,9 +97,6 @@ func normalizeEntityData(data map[string]interface{}) map[string]interface{} {
 				}
 				v = t.Format(time.RFC3339)
 			}
-		}
-		if snakeKey == "monthly_overrides" {
-			v = normalizeMonthlyOverridesValue(v)
 		}
 		res[snakeKey] = v
 	}
@@ -1204,9 +1176,12 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 				item.LinkedDebtID = nil
 			}
 		}
-		if item.LinkedQuotaID == nil && item.TransactionOrigin != nil && *item.TransactionOrigin == "quotaAllocation" && item.LinkedEntityID != nil && *item.LinkedEntityID != uuid.Nil {
-			quotaRef := *item.LinkedEntityID
-			item.LinkedQuotaID = &quotaRef
+		if item.LinkedQuotaID != nil {
+			var exists bool
+			_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM category_quota_rules WHERE (id = $1 OR series_id = $1) AND user_id = $2)", *item.LinkedQuotaID, userID).Scan(&exists)
+			if !exists {
+				item.LinkedQuotaID = nil
+			}
 		}
 
 		if item.CurrencyCode == "" {
