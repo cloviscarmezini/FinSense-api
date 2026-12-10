@@ -87,6 +87,9 @@ Todas as entidades do ecossistema financeiro possuem persistência relacional no
     `accounts` / `categories` ➔ `credit_cards` ➔ `credit_contracts` ➔ `transactions` ➔ `invoices` ➔ `amortization_plans` ➔ `provisions` ➔ `quotas` ➔ `sinking_funds` ➔ `scenarios` ➔ `insights` ➔ `reviews` ➔ `ml_profiles`.
 - **Isolamento de Falhas por Savepoints:**
   - Falhas pontuais em uma mutação malformada não abortam o lote inteiro; o servidor rejeita apenas a mutação inválida com mensagem descritiva em `rejected_mutations` e conclui as válidas.
+- **Preservação de `linked_quota_id` & Normalização de `monthly_overrides`:**
+  - `financial_transactions.linked_quota_id` não possui FK rígida e **não** é zerado durante o `PushPull` quando `category_quota_rules` ainda não foi recebido ou atualizado; se `linked_quota_id` chegar nulo com `transaction_origin == "quotaAllocation"` e `linked_entity_id` preenchido, o vínculo é restaurado automaticamente.
+  - `normalizeEntityData` normaliza arrays alternados `[ymKey, valor]` (serialização legada de `[Int: V]` no Swift) para objetos JSON string-keyed `{"202612": valor}` em `monthly_overrides` (`category_provisions` e `category_quota_rules`).
 
 ### 2.3. Endpoint Leve de Verificação de Mudanças (`/api/v1/sync/status`)
 - **Objetivo:** Permitir que clientes Desktop e iOS façam verificações periódicas sem sobrecarregar o banco ou travar a interface do usuário.
