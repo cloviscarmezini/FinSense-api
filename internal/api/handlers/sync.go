@@ -68,7 +68,7 @@ func (h *SyncHandler) Delta(w http.ResponseWriter, r *http.Request) {
 
 	clientID := r.URL.Query().Get("client_id")
 
-	changes, latestRev, err := h.syncService.GetDelta(r.Context(), userID, clientID, sinceRev)
+	changes, latestRev, hasMore, err := h.syncService.GetDelta(r.Context(), userID, clientID, sinceRev)
 	if err != nil {
 		utils.RespondWithError(w, http.StatusInternalServerError, utils.ErrInternalServer, "Falha ao consultar delta: "+err.Error(), nil)
 		return
@@ -76,6 +76,7 @@ func (h *SyncHandler) Delta(w http.ResponseWriter, r *http.Request) {
 
 	utils.RespondWithJSON(w, http.StatusOK, map[string]interface{}{
 		"latest_revision": latestRev,
+		"has_more":        hasMore,
 		"server_changes":  changes,
 	})
 }

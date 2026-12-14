@@ -19,9 +19,11 @@ import (
 )
 
 type syncHeadCacheEntry struct {
-	latestRevision int64
-	lastClientID   string
-	expiresAt      time.Time
+	latestRevision   int64
+	lastClientID     string
+	activeTxCount    int64
+	activeTxSumCents int64
+	expiresAt        time.Time
 }
 
 type SyncService struct {
@@ -53,14 +55,122 @@ func (s *SyncService) getHeadCache(userID uuid.UUID) (syncHeadCacheEntry, bool) 
 	return entry, true
 }
 
-func (s *SyncService) setHeadCache(userID uuid.UUID, latestRevision int64, lastClientID string) {
+func (s *SyncService) setHeadCache(userID uuid.UUID, latestRevision int64, lastClientID string, activeTxCount, activeTxSumCents int64) {
 	s.headMu.Lock()
 	s.headCache[userID] = syncHeadCacheEntry{
-		latestRevision: latestRevision,
-		lastClientID:   lastClientID,
-		expiresAt:      time.Now().Add(5 * time.Second),
+		latestRevision:   latestRevision,
+		lastClientID:     lastClientID,
+		activeTxCount:    activeTxCount,
+		activeTxSumCents: activeTxSumCents,
+		expiresAt:        time.Now().Add(5 * time.Second),
 	}
 	s.headMu.Unlock()
+}
+
+type pushPullRefCache struct {
+	accounts           map[uuid.UUID]bool
+	firstActiveAccount uuid.UUID
+	categories         map[uuid.UUID]bool
+	firstCatByType     map[string]uuid.UUID
+	contracts          map[uuid.UUID]bool
+	investments        map[uuid.UUID]bool
+	debts              map[uuid.UUID]bool
+	quotas             map[uuid.UUID]bool
+}
+
+func loadPushPullRefCache(ctx context.Context, tx pgx.Tx, userID uuid.UUID) (*pushPullRefCache, error) {
+	rc := &pushPullRefCache{
+		accounts:       make(map[uuid.UUID]bool),
+		categories:     make(map[uuid.UUID]bool),
+		firstCatByType: make(map[string]uuid.UUID),
+		contracts:      make(map[uuid.UUID]bool),
+		investments:    make(map[uuid.UUID]bool),
+		debts:          make(map[uuid.UUID]bool),
+		quotas:         make(map[uuid.UUID]bool),
+	}
+
+	loadIDs := func(query string, onRow func(id uuid.UUID)) error {
+		rows, err := tx.Query(ctx, query, userID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var id uuid.UUID
+			if err := rows.Scan(&id); err != nil {
+				return err
+			}
+			onRow(id)
+		}
+		return rows.Err()
+	}
+
+	accRows, err := tx.Query(ctx, "SELECT id, deleted_at IS NULL FROM bank_accounts WHERE user_id = $1 ORDER BY created_at ASC", userID)
+	if err != nil {
+		return nil, fmt.Errorf("preload bank_accounts: %w", err)
+	}
+	for accRows.Next() {
+		var id uuid.UUID
+		var active bool
+		if err := accRows.Scan(&id, &active); err != nil {
+			accRows.Close()
+			return nil, err
+		}
+		rc.accounts[id] = true
+		if active && rc.firstActiveAccount == uuid.Nil {
+			rc.firstActiveAccount = id
+		}
+	}
+	accRows.Close()
+
+	catRows, err := tx.Query(ctx, "SELECT id, type, deleted_at IS NULL FROM categories WHERE user_id = $1 ORDER BY created_at ASC", userID)
+	if err != nil {
+		return nil, fmt.Errorf("preload categories: %w", err)
+	}
+	for catRows.Next() {
+		var id uuid.UUID
+		var typ string
+		var active bool
+		if err := catRows.Scan(&id, &typ, &active); err != nil {
+			catRows.Close()
+			return nil, err
+		}
+		rc.categories[id] = true
+		if active && rc.firstCatByType[typ] == uuid.Nil {
+			rc.firstCatByType[typ] = id
+		}
+	}
+	catRows.Close()
+
+	if err := loadIDs("SELECT id FROM credit_contracts WHERE user_id = $1", func(id uuid.UUID) { rc.contracts[id] = true }); err != nil {
+		return nil, fmt.Errorf("preload credit_contracts: %w", err)
+	}
+	if err := loadIDs("SELECT id FROM investment_items WHERE user_id = $1", func(id uuid.UUID) { rc.investments[id] = true }); err != nil {
+		return nil, fmt.Errorf("preload investment_items: %w", err)
+	}
+	if err := loadIDs("SELECT id FROM debt_items WHERE user_id = $1", func(id uuid.UUID) { rc.debts[id] = true }); err != nil {
+		return nil, fmt.Errorf("preload debt_items: %w", err)
+	}
+
+	qRows, err := tx.Query(ctx, "SELECT id, series_id FROM category_quota_rules WHERE user_id = $1", userID)
+	if err != nil {
+		return nil, fmt.Errorf("preload category_quota_rules: %w", err)
+	}
+	for qRows.Next() {
+		var id uuid.UUID
+		var seriesID *uuid.UUID
+		if err := qRows.Scan(&id, &seriesID); err != nil {
+			qRows.Close()
+			return nil, err
+		}
+		rc.quotas[id] = true
+		if seriesID != nil {
+			rc.quotas[*seriesID] = true
+		}
+	}
+	qRows.Close()
+
+	return rc, nil
 }
 
 var (
@@ -164,6 +274,15 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 	// Sort mutations to enforce dependency order (e.g. Accounts and Categories before Transactions)
 	sortMutationsByDependency(req.Mutations)
 
+	// Preload parent entity IDs once per request (eliminates N+1 queries inside applyMutation)
+	var refCache *pushPullRefCache
+	if len(req.Mutations) > 0 {
+		refCache, err = loadPushPullRefCache(ctx, tx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("failed to preload reference cache: %w", err)
+		}
+	}
+
 	// Batch idempotency check in 1 roundtrip instead of N
 	existingMutIDs := make(map[uuid.UUID]bool, len(req.Mutations))
 	if len(req.Mutations) > 0 {
@@ -239,7 +358,7 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 		savepointActive = true
 
 		// Apply mutation based on entity type and operation with Last-Write-Wins (LWW)
-		applied, err := s.applyMutation(ctx, tx, userID, m)
+		applied, err := s.applyMutationWithRefs(ctx, tx, userID, m, refCache)
 		if err != nil {
 			_, _ = tx.Exec(ctx, "ROLLBACK TO SAVEPOINT mut_sp")
 			rejectedMutations = append(rejectedMutations, models.RejectedMutation{
@@ -253,6 +372,25 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 		}
 
 		if applied {
+			if refCache != nil && m.Operation != models.OpDelete {
+				switch m.EntityName {
+				case "bank_accounts":
+					refCache.accounts[m.EntityID] = true
+					if refCache.firstActiveAccount == uuid.Nil {
+						refCache.firstActiveAccount = m.EntityID
+					}
+				case "categories":
+					refCache.categories[m.EntityID] = true
+				case "credit_contracts":
+					refCache.contracts[m.EntityID] = true
+				case "investment_items":
+					refCache.investments[m.EntityID] = true
+				case "debt_items":
+					refCache.debts[m.EntityID] = true
+				case "category_quota_rules":
+					refCache.quotas[m.EntityID] = true
+				}
+			}
 			changelogEntries = append(changelogEntries, changelogEntry{
 				entityName: m.EntityName,
 				entityID:   m.EntityID,
@@ -308,7 +446,7 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 	}
 
 	// Fetch server changes since since_revision (excluding the mutations just applied in this request)
-	serverChanges, latestRev, deltas, tombstones, err := s.GetDeltaWithContainers(ctx, userID, appliedIDs, sinceRev)
+	serverChanges, latestRev, hasMore, deltas, tombstones, err := s.GetDeltaWithContainers(ctx, userID, appliedIDs, sinceRev)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch server changes: %w", err)
 	}
@@ -356,13 +494,14 @@ func (s *SyncService) PushPull(ctx context.Context, userID uuid.UUID, req models
 	go s.touchDeviceSession(context.Background(), userID, req.ClientID)
 
 	log.Printf(
-		"[SYNC PUSH-PULL] user=%s client=%s since_rev=%d received=%d applied=%d idempotent=%d lww_skipped=%d rejected=%d server_changes=%d latest_rev=%d duration=%s",
-		userID, req.ClientID, sinceRev, len(req.Mutations), len(changelogEntries), idempotentHits, len(skippedMutations), len(rejectedMutations), len(serverChanges), latestRev, time.Since(startedAt).Round(time.Millisecond),
+		"[SYNC PUSH-PULL] user=%s client=%s since_rev=%d received=%d applied=%d idempotent=%d lww_skipped=%d rejected=%d server_changes=%d latest_rev=%d has_more=%t duration=%s",
+		userID, req.ClientID, sinceRev, len(req.Mutations), len(changelogEntries), idempotentHits, len(skippedMutations), len(rejectedMutations), len(serverChanges), latestRev, hasMore, time.Since(startedAt).Round(time.Millisecond),
 	)
 
 	return &models.PushPullResponse{
 		LatestRevision:          latestRev,
 		ServerCurrentRevision:   latestRev,
+		HasMore:                 hasMore,
 		AppliedMutationIDs:      appliedIDs,
 		AcknowledgedMutationIDs: ackIDs,
 		RejectedMutations:       rejectedMutations,
@@ -584,28 +723,30 @@ func (s *SyncService) GetAllActiveEntities(ctx context.Context, userID uuid.UUID
 }
 
 // GetDeltaWithContainers returns changelog records since since_revision without filtering by client_id
-func (s *SyncService) GetDeltaWithContainers(ctx context.Context, userID uuid.UUID, excludeMutationIDs []uuid.UUID, sinceRev int64) ([]models.Mutation, int64, map[string]interface{}, []map[string]interface{}, error) {
+func (s *SyncService) GetDeltaWithContainers(ctx context.Context, userID uuid.UUID, excludeMutationIDs []uuid.UUID, sinceRev int64) ([]models.Mutation, int64, bool, map[string]interface{}, []map[string]interface{}, error) {
 	if sinceRev == 0 {
-		return s.GetAllActiveEntities(ctx, userID)
+		changes, latest, deltas, tombstones, err := s.GetAllActiveEntities(ctx, userID)
+		return changes, latest, false, deltas, tombstones, err
 	}
 
 	var currentLatest int64
 	err := s.db.Pool.QueryRow(ctx, "SELECT COALESCE(MAX(revision), 0) FROM sync_changelog WHERE user_id = $1", userID).Scan(&currentLatest)
 	if err != nil {
-		return nil, 0, nil, nil, err
+		return nil, 0, false, nil, nil, err
 	}
 
+	const pageLimit = 1000
 	query := `
 		SELECT revision, entity_name, entity_id, operation, mutation_id, created_at
 		FROM sync_changelog
 		WHERE user_id = $1 AND revision > $2
 		ORDER BY revision ASC
-		LIMIT 1000
+		LIMIT 1001
 	`
 
 	rows, err := s.db.Pool.Query(ctx, query, userID, sinceRev)
 	if err != nil {
-		return nil, 0, nil, nil, err
+		return nil, 0, false, nil, nil, err
 	}
 	defer rows.Close()
 
@@ -617,6 +758,9 @@ func (s *SyncService) GetDeltaWithContainers(ctx context.Context, userID uuid.UU
 	var changes []models.Mutation
 	deltas := initEmptyDeltas()
 	tombstones := make([]map[string]interface{}, 0)
+	hasMore := false
+	processedRows := 0
+	lastDeliveredRev := sinceRev
 
 	for rows.Next() {
 		var rev int64
@@ -627,8 +771,15 @@ func (s *SyncService) GetDeltaWithContainers(ctx context.Context, userID uuid.UU
 		var createdAt time.Time
 
 		if err := rows.Scan(&rev, &entityName, &entityID, &opStr, &mutID, &createdAt); err != nil {
-			return nil, 0, nil, nil, err
+			return nil, 0, false, nil, nil, err
 		}
+
+		if processedRows >= pageLimit {
+			hasMore = true
+			break
+		}
+		processedRows++
+		lastDeliveredRev = rev
 
 		if excludeMap[mutID] {
 			continue
@@ -666,13 +817,18 @@ func (s *SyncService) GetDeltaWithContainers(ctx context.Context, userID uuid.UU
 		})
 	}
 
-	return changes, currentLatest, deltas, tombstones, nil
+	effectiveLatest := currentLatest
+	if hasMore {
+		effectiveLatest = lastDeliveredRev
+	}
+
+	return changes, effectiveLatest, hasMore, deltas, tombstones, nil
 }
 
 // GetDelta returns changelog records since since_revision (retro-compatible)
-func (s *SyncService) GetDelta(ctx context.Context, userID uuid.UUID, clientID string, sinceRev int64) ([]models.Mutation, int64, error) {
-	changes, currentLatest, _, _, err := s.GetDeltaWithContainers(ctx, userID, nil, sinceRev)
-	return changes, currentLatest, err
+func (s *SyncService) GetDelta(ctx context.Context, userID uuid.UUID, clientID string, sinceRev int64) ([]models.Mutation, int64, bool, error) {
+	changes, currentLatest, hasMore, _, _, err := s.GetDeltaWithContainers(ctx, userID, nil, sinceRev)
+	return changes, currentLatest, hasMore, err
 }
 
 // CheckSyncStatus returns an O(1) summary indicating whether the cloud has revisions newer than sinceRev for other clients.
@@ -681,23 +837,29 @@ func (s *SyncService) CheckSyncStatus(ctx context.Context, userID uuid.UUID, cli
 		serverReset := sinceRev > 0 && cached.latestRevision < sinceRev
 		if serverReset {
 			return &models.SyncStatusResponse{
-				LatestRevision: cached.latestRevision,
-				HasChanges:     true,
-				ServerReset:    true,
+				LatestRevision:   cached.latestRevision,
+				HasChanges:       true,
+				ServerReset:      true,
+				ActiveTxCount:    cached.activeTxCount,
+				ActiveTxSumCents: cached.activeTxSumCents,
 			}, nil
 		}
 		if cached.latestRevision <= sinceRev {
 			return &models.SyncStatusResponse{
-				LatestRevision: cached.latestRevision,
-				HasChanges:     false,
-				ServerReset:    false,
+				LatestRevision:   cached.latestRevision,
+				HasChanges:       false,
+				ServerReset:      false,
+				ActiveTxCount:    cached.activeTxCount,
+				ActiveTxSumCents: cached.activeTxSumCents,
 			}, nil
 		}
 		if clientID == "" || cached.lastClientID != clientID {
 			return &models.SyncStatusResponse{
-				LatestRevision: cached.latestRevision,
-				HasChanges:     true,
-				ServerReset:    false,
+				LatestRevision:   cached.latestRevision,
+				HasChanges:       true,
+				ServerReset:      false,
+				ActiveTxCount:    cached.activeTxCount,
+				ActiveTxSumCents: cached.activeTxSumCents,
 			}, nil
 		}
 	}
@@ -720,7 +882,14 @@ func (s *SyncService) CheckSyncStatus(ctx context.Context, userID uuid.UUID, cli
 		}
 	}
 
-	s.setHeadCache(userID, latestRev, lastClientID)
+	var activeTxCount, activeTxSumCents int64
+	_ = s.db.Pool.QueryRow(ctx, `
+		SELECT COUNT(*), COALESCE(ROUND(SUM(amount) * 100), 0)::BIGINT
+		FROM financial_transactions
+		WHERE user_id = $1 AND deleted_at IS NULL
+	`, userID).Scan(&activeTxCount, &activeTxSumCents)
+
+	s.setHeadCache(userID, latestRev, lastClientID, activeTxCount, activeTxSumCents)
 
 	serverReset := sinceRev > 0 && latestRev < sinceRev
 	hasChanges := false
@@ -747,9 +916,11 @@ func (s *SyncService) CheckSyncStatus(ctx context.Context, userID uuid.UUID, cli
 	}
 
 	return &models.SyncStatusResponse{
-		LatestRevision: latestRev,
-		HasChanges:     hasChanges,
-		ServerReset:    serverReset,
+		LatestRevision:   latestRev,
+		HasChanges:       hasChanges,
+		ServerReset:      serverReset,
+		ActiveTxCount:    activeTxCount,
+		ActiveTxSumCents: activeTxSumCents,
 	}, nil
 }
 
@@ -821,6 +992,10 @@ func (s *SyncService) getOrFallbackCategory(ctx context.Context, tx pgx.Tx, user
 
 // applyMutation executes insert/update/delete according to entity name with Last-Write-Wins (LWW)
 func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.UUID, m models.Mutation) (bool, error) {
+	return s.applyMutationWithRefs(ctx, tx, userID, m, nil)
+}
+
+func (s *SyncService) applyMutationWithRefs(ctx context.Context, tx pgx.Tx, userID uuid.UUID, m models.Mutation, refCache *pushPullRefCache) (bool, error) {
 	effectiveTime := m.Timestamp.UTC()
 	if effectiveTime.IsZero() {
 		if m.UpdatedAt != nil && !m.UpdatedAt.IsZero() {
@@ -1141,6 +1316,17 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 		isCardPurchase := item.CreditCardID != nil && *item.CreditCardID != uuid.Nil && (item.TransactionOrigin == nil || *item.TransactionOrigin != "creditCardInvoicePayment")
 		if isCardPurchase {
 			item.AccountID = *item.CreditCardID
+		} else if refCache != nil {
+			if item.AccountID == uuid.Nil {
+				accID, err := s.getOrFallbackAccount(ctx, tx, userID, item.AccountID)
+				if err != nil {
+					return false, fmt.Errorf("account validation failed: %w", err)
+				}
+				refCache.accounts[accID] = true
+				item.AccountID = accID
+			} else if !refCache.accounts[item.AccountID] {
+				return false, fmt.Errorf("parent account %s not found yet", item.AccountID)
+			}
 		} else {
 			accID, err := s.getOrFallbackAccount(ctx, tx, userID, item.AccountID)
 			if err != nil {
@@ -1149,38 +1335,64 @@ func (s *SyncService) applyMutation(ctx context.Context, tx pgx.Tx, userID uuid.
 			item.AccountID = accID
 		}
 
-		catID, err := s.getOrFallbackCategory(ctx, tx, userID, item.CategoryID, item.Type)
-		if err != nil {
-			return false, fmt.Errorf("category validation failed: %w", err)
-		}
-		item.CategoryID = catID
+		if refCache != nil {
+			if item.CategoryID == uuid.Nil {
+				catID, err := s.getOrFallbackCategory(ctx, tx, userID, item.CategoryID, item.Type)
+				if err != nil {
+					return false, fmt.Errorf("category validation failed: %w", err)
+				}
+				refCache.categories[catID] = true
+				item.CategoryID = catID
+			} else if !refCache.categories[item.CategoryID] {
+				return false, fmt.Errorf("parent category %s not found yet", item.CategoryID)
+			}
 
-		if item.LinkedContractID != nil {
-			var exists bool
-			_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM credit_contracts WHERE id = $1 AND user_id = $2)", *item.LinkedContractID, userID).Scan(&exists)
-			if !exists {
+			if item.LinkedContractID != nil && !refCache.contracts[*item.LinkedContractID] {
 				item.LinkedContractID = nil
 			}
-		}
-		if item.LinkedInvestmentID != nil {
-			var exists bool
-			_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM investment_items WHERE id = $1 AND user_id = $2)", *item.LinkedInvestmentID, userID).Scan(&exists)
-			if !exists {
+			if item.LinkedInvestmentID != nil && !refCache.investments[*item.LinkedInvestmentID] {
 				item.LinkedInvestmentID = nil
 			}
-		}
-		if item.LinkedDebtID != nil {
-			var exists bool
-			_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM debt_items WHERE id = $1 AND user_id = $2)", *item.LinkedDebtID, userID).Scan(&exists)
-			if !exists {
+			if item.LinkedDebtID != nil && !refCache.debts[*item.LinkedDebtID] {
 				item.LinkedDebtID = nil
 			}
-		}
-		if item.LinkedQuotaID != nil {
-			var exists bool
-			_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM category_quota_rules WHERE (id = $1 OR series_id = $1) AND user_id = $2)", *item.LinkedQuotaID, userID).Scan(&exists)
-			if !exists {
+			if item.LinkedQuotaID != nil && !refCache.quotas[*item.LinkedQuotaID] {
 				item.LinkedQuotaID = nil
+			}
+		} else {
+			catID, err := s.getOrFallbackCategory(ctx, tx, userID, item.CategoryID, item.Type)
+			if err != nil {
+				return false, fmt.Errorf("category validation failed: %w", err)
+			}
+			item.CategoryID = catID
+
+			if item.LinkedContractID != nil {
+				var exists bool
+				_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM credit_contracts WHERE id = $1 AND user_id = $2)", *item.LinkedContractID, userID).Scan(&exists)
+				if !exists {
+					item.LinkedContractID = nil
+				}
+			}
+			if item.LinkedInvestmentID != nil {
+				var exists bool
+				_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM investment_items WHERE id = $1 AND user_id = $2)", *item.LinkedInvestmentID, userID).Scan(&exists)
+				if !exists {
+					item.LinkedInvestmentID = nil
+				}
+			}
+			if item.LinkedDebtID != nil {
+				var exists bool
+				_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM debt_items WHERE id = $1 AND user_id = $2)", *item.LinkedDebtID, userID).Scan(&exists)
+				if !exists {
+					item.LinkedDebtID = nil
+				}
+			}
+			if item.LinkedQuotaID != nil {
+				var exists bool
+				_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM category_quota_rules WHERE (id = $1 OR series_id = $1) AND user_id = $2)", *item.LinkedQuotaID, userID).Scan(&exists)
+				if !exists {
+					item.LinkedQuotaID = nil
+				}
 			}
 		}
 

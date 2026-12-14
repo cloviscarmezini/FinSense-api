@@ -93,7 +93,7 @@ Todas as entidades do ecossistema financeiro possuem persistência relacional no
 - **Desempenho:** Resposta em < 5ms.
 - **Mecanismo:**
   - Lê a revisão atual do usuário em cache em memória / header `If-None-Match`.
-  - Retorna `200 OK` com `{ "latest_revision": X, "has_changes": true/false, "server_reset": false }`.
+  - Retorna `200 OK` com `{ "latest_revision": X, "has_changes": true/false, "server_reset": false, "active_tx_count": N, "active_tx_sum_cents": C }`.
   - Se não houver alteração em relação à revisão enviada pelo cliente (`since_revision`), responde imediatamente `has_changes: false`.
 
 ### 2.4. Reset de Dados na Nuvem (`/api/v1/sync/reset`)

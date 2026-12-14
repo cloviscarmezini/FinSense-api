@@ -41,6 +41,7 @@ type RejectedMutation struct {
 type PushPullResponse struct {
 	LatestRevision          int64                    `json:"latest_revision"`
 	ServerCurrentRevision   int64                    `json:"server_current_revision"`
+	HasMore                 bool                     `json:"has_more"`
 	AppliedMutationIDs      []uuid.UUID              `json:"applied_mutation_ids"`
 	AcknowledgedMutationIDs []uuid.UUID              `json:"acknowledged_mutation_ids"`
 	RejectedMutations       []RejectedMutation       `json:"rejected_mutations"`
@@ -61,7 +62,9 @@ type SyncChangelog struct {
 }
 
 type SyncStatusResponse struct {
-	LatestRevision int64 `json:"latest_revision"`
-	HasChanges     bool  `json:"has_changes"`
-	ServerReset    bool  `json:"server_reset"`
+	LatestRevision   int64 `json:"latest_revision"`
+	HasChanges       bool  `json:"has_changes"`
+	ServerReset      bool  `json:"server_reset"`
+	ActiveTxCount    int64 `json:"active_tx_count,omitempty"`
+	ActiveTxSumCents int64 `json:"active_tx_sum_cents,omitempty"`
 }
