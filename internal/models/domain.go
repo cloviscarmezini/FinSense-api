@@ -130,6 +130,8 @@ type CreditCard struct {
 	ColorHex                string     `json:"color_hex"`
 	LastFourDigits          string     `json:"last_four_digits"`
 	DisplayOrder            int        `json:"display_order"`
+	IsArchived              bool       `json:"is_archived"`
+	ArchivedAt              *time.Time `json:"archived_at,omitempty"`
 	CreatedAt               time.Time  `json:"created_at"`
 	UpdatedAt               time.Time  `json:"updated_at"`
 	DeletedAt               *time.Time `json:"deleted_at,omitempty"`

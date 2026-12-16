@@ -1042,6 +1042,22 @@ func (s *SyncService) applyMutationWithRefs(ctx context.Context, tx pgx.Tx, user
 		if err != nil {
 			return false, err
 		}
+		if m.EntityName == "credit_cards" && tag.RowsAffected() > 0 {
+			if _, err := tx.Exec(ctx, `
+				UPDATE credit_card_invoices
+				SET deleted_at = $1, updated_at = $1
+				WHERE credit_card_id = $2 AND user_id = $3 AND deleted_at IS NULL
+			`, effectiveTime, m.EntityID, userID); err != nil {
+				return false, err
+			}
+			if _, err := tx.Exec(ctx, `
+				UPDATE financial_transactions
+				SET deleted_at = $1, updated_at = $1
+				WHERE credit_card_id = $2 AND user_id = $3 AND deleted_at IS NULL
+			`, effectiveTime, m.EntityID, userID); err != nil {
+				return false, err
+			}
+		}
 		return tag.RowsAffected() > 0, nil
 	}
 
@@ -1173,9 +1189,9 @@ func (s *SyncService) applyMutationWithRefs(ctx context.Context, tx pgx.Tx, user
 			INSERT INTO credit_cards (
 				id, user_id, name, total_limit, closing_day, best_purchase_day, due_day,
 				default_payment_account_id, brand, bank_preset_id, custom_image_path,
-				icon_symbol, color_hex, last_four_digits, display_order, created_at, updated_at
+				icon_symbol, color_hex, last_four_digits, display_order, is_archived, archived_at, created_at, updated_at
 			)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 			ON CONFLICT (id) DO UPDATE SET
 				name = EXCLUDED.name,
 				total_limit = EXCLUDED.total_limit,
@@ -1190,6 +1206,8 @@ func (s *SyncService) applyMutationWithRefs(ctx context.Context, tx pgx.Tx, user
 				color_hex = EXCLUDED.color_hex,
 				last_four_digits = EXCLUDED.last_four_digits,
 				display_order = EXCLUDED.display_order,
+				is_archived = EXCLUDED.is_archived,
+				archived_at = EXCLUDED.archived_at,
 				updated_at = EXCLUDED.updated_at,
 				deleted_at = NULL
 			WHERE credit_cards.updated_at <= EXCLUDED.updated_at;
@@ -1197,7 +1215,7 @@ func (s *SyncService) applyMutationWithRefs(ctx context.Context, tx pgx.Tx, user
 		tag, err := tx.Exec(ctx, query,
 			item.ID, item.UserID, item.Name, item.TotalLimit, item.ClosingDay, item.BestPurchaseDay, item.DueDay,
 			item.DefaultPaymentAccountID, item.Brand, item.BankPresetID, item.CustomImagePath,
-			item.IconSymbol, item.ColorHex, item.LastFourDigits, item.DisplayOrder, createdAt, effectiveTime,
+			item.IconSymbol, item.ColorHex, item.LastFourDigits, item.DisplayOrder, item.IsArchived, item.ArchivedAt, createdAt, effectiveTime,
 		)
 		if err != nil {
 			return false, err

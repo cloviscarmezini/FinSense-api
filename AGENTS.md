@@ -54,7 +54,7 @@ Todas as entidades do ecossistema financeiro possuem persistência relacional no
 1. **`bank_accounts` (`BankAccount`):** Contas correntes, poupanças e carteiras do usuário.
 2. **`categories` (`Category`):** Categorias de receita e despesa, palavras-chave para classificação automática.
 3. **`financial_transactions` (`FinancialTransaction`):** Lançamentos financeiros com suporte a conciliação (`is_paid`), parcelamento (`recurrence_mode`), faturas de cartão (`credit_card_id`, `credit_card_invoice_id`) e amortizações de empréstimo.
-4. **`credit_cards` (`CreditCard`):** Cartões com `closing_day`, `best_purchase_day`, `due_day`, `total_limit` e vínculo com conta padrão.
+4. **`credit_cards` (`CreditCard`):** Cartões com `closing_day`, `best_purchase_day`, `due_day`, `total_limit`, vínculo com conta padrão e estado de arquivamento (`is_archived`, `archived_at`). Exclusão (`OpDelete`) propaga soft-delete em cascata para `credit_card_invoices` e `financial_transactions` vinculadas.
 5. **`credit_card_invoices` (`CreditCardInvoice`):** Faturas mensais geradas com ciclo de datas, status de pagamento e vínculo à transação de liquidação.
 6. **`investment_items` & `investment_movements`:** Portfólio de investimentos com opção de inclusão no saldo consolidado (`show_in_consolidated`).
 7. **`credit_contracts` (`CreditContract`):** Contratos de financiamento habitacional, veicular ou empréstimo consignado/pessoal (sistemas SAC e PRICE).
